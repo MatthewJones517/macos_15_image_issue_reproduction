@@ -1,0 +1,88 @@
+trigger: none
+
+variables:
+  - group: shared
+
+pool:
+  vmImage: macos-latest
+
+steps:
+  - task: InstallSSHKey@0
+    inputs:
+      knownHostsEntry: |
+        # REDACTED
+      sshKeySecureFile: 'ssh_private_key'
+  - task: JavaToolInstaller@1
+    displayName: 'Set Java Version to 17'
+    inputs:
+      versionSpec: '17'
+      jdkArchitectureOption: 'x64'
+      jdkSourceOption: 'PreInstalled'
+  - task: CmdLine@2
+    displayName: "Select Xcode Version"
+    condition: eq(variables['Agent.OS'], 'Darwin')
+    inputs:
+      script: |
+        echo "Selecting Xcode Version"
+        sudo xcode-select -s /Applications/Xcode_16.2.0.app
+  - task: CmdLine@2
+    inputs:
+      script: |
+        # Extracting the Flutter version from pubspec.yaml
+            grepped_flutter_version=$(grep 'flutter:' pubspec.yaml | awk -F'"' '{print $2}')
+        
+        # Setting it as an Azure DevOps pipeline variable
+        echo "##vso[task.setvariable variable=flutter_version]$grepped_flutter_version"
+      displayName: "Get Flutter Version from pubspec.yaml"
+  - task: FlutterInstall@0
+    displayName: 'Install Flutter'
+    inputs:
+      mode: 'auto'
+      channel: 'stable'
+      version: 'custom'
+      customVersion: '$(flutter_version)'
+  - task: DownloadSecureFile@1
+    displayName: 'Download Android Upload Keystore'
+    name: AndroidUploadKeystore
+    inputs:
+      secureFile: 'android-upload-keystore.jks'
+  - task: DownloadSecureFile@1
+    displayName: 'Download Android Signing Key'
+    name: AndroidSigningKey
+    inputs:
+      secureFile: 'android-upload-keystore.jks'
+  - task: CmdLine@2
+    displayName: 'Copy Signing Key to Keystores Directory'
+    inputs:
+      script: |
+        mkdir ~/keystores
+
+        cp $(AndroidSigningKey.secureFilePath) ~/keystores/my_keystore.jks
+
+        echo $(AndroidSigningKey.secureFilePath)
+        echo ~/keystores/my_keystore.jks
+  - task: FlutterCommand@0
+    displayName: 'Get Pub Packages'
+    inputs:
+      projectDirectory: '.'
+      arguments: 'pub get'
+  - task: InstallAppleCertificate@2
+    displayName: 'Install Apple Distribution Certificate'
+    inputs:
+      certSecureFile: '2025-apple-dist-cert.p12'
+      certPwd: '$(APPLE_DIST_CERT_PASSWORD)'
+      keychain: 'temp'
+  - task: InstallAppleProvisioningProfile@1
+    displayName: 'Install iOS Provisioning Profile'
+    inputs:
+      provisioningProfileLocation: 'secureFiles'
+      provProfileSecureFile: 'Macos_Repro.mobileprovision'
+  - task: FlutterBuild@0
+    displayName: 'Flutter Build'
+    env:
+      TOOLCHAINS: com.guardsquare.ixguard
+    inputs:
+      target: 'ipa'
+      projectDirectory: '.'
+      verboseMode: false
+      buildNumber: $(Build.BuildNumber)
